@@ -19,8 +19,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_PAGE_H = ROOT / "powerone" / "web_page.h"
+WEB_SETTINGS_H = ROOT / "powerone" / "web_settings.h"
 PAGE_OPEN = 'R"POWERONE_HTML('
 PAGE_CLOSE = ')POWERONE_HTML"'
+SET_OPEN = 'R"POWERONE_SET('
+SET_CLOSE = ')POWERONE_SET"'
+
+# Mirrors the firmware defaults and validation in powerone/settings.{h,cpp}.
+CONFIG = {
+    "ssid": "ExampleNet",
+    "pass": "example-pass",
+    "fastMs": 2000,
+    "slowMs": 300000,
+}
+CONFIG_RANGES = {
+    "fastMinMs": 500, "fastMaxMs": 60000,
+    "slowMinMs": 60000, "slowMaxMs": 86400000,
+}
 
 LIMITS = {
     "goalWh": 12000,
@@ -49,11 +64,75 @@ STATE_OK = {
 }
 
 
-def load_page() -> bytes:
-    """Extracts the HTML between the raw-string delimiters in web_page.h."""
-    src = WEB_PAGE_H.read_text(encoding="utf-8")
-    start = src.index(PAGE_OPEN) + len(PAGE_OPEN)
-    return src[start:src.index(PAGE_CLOSE, start)].encode("utf-8")
+def load_page(path: Path, open_marker: str, close_marker: str) -> bytes:
+    """Extracts the HTML between the raw-string delimiters in a web_*.h file."""
+    src = path.read_text(encoding="utf-8")
+    start = src.index(open_marker) + len(open_marker)
+    return src[start:src.index(close_marker, start)].encode("utf-8")
+
+
+def config_json() -> bytes:
+    return json.dumps({
+        "ssid": CONFIG["ssid"],
+        "hasPass": bool(CONFIG["pass"]),
+        "fastMs": CONFIG["fastMs"],
+        "slowMs": CONFIG["slowMs"],
+        "defaults": {"fastMs": 2000, "slowMs": 300000},
+        "ranges": CONFIG_RANGES,
+        "ap": False,
+    }).encode()
+
+
+def config_save(body: bytes):
+    """Applies a POST like the firmware; returns (code, payload bytes)."""
+    try:
+        patch = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return 400, json.dumps({"error": "malformed JSON body"}).encode()
+    if not isinstance(patch, dict):
+        return 400, json.dumps({"error": "malformed JSON body"}).encode()
+
+    def bad(code, msg):
+        return code, json.dumps({"error": msg}).encode()
+
+    # Mirror the firmware: bool is not int, strings count UTF-8 bytes.
+    def blen(s):
+        return len(s.encode("utf-8"))
+
+    for key, want in (("ssid", str), ("pass", str), ("fastMs", int), ("slowMs", int)):
+        if key in patch and (isinstance(patch[key], bool) or not isinstance(patch[key], want)):
+            return bad(400, "malformed JSON body")
+
+    # Validate everything into a copy first, like applySettingsPatch; firmware
+    # leaves gSettings untouched on rejection.
+    nxt = dict(CONFIG)
+    if "pass" in patch and patch["pass"]:
+        p = patch["pass"]
+        if not (8 <= blen(p) <= 64) or any(ord(c) < 0x20 or ord(c) == 0x7F for c in p):
+            return bad(422, "Wi-Fi password must be 8-64 printable characters")
+        nxt["pass"] = p
+    if "ssid" in patch:
+        s = patch["ssid"]
+        if not s:
+            return bad(422, "Wi-Fi network name is required")
+        if not (1 <= blen(s) <= 32) or any(ord(c) < 0x20 or c in '"\\' for c in s):
+            return bad(422, "SSID must be 1-32 characters without quotes or backslashes")
+        nxt["ssid"] = s
+    if not nxt["ssid"]:
+        return bad(422, "Wi-Fi network name is required")
+    if not nxt["pass"]:
+        return bad(422, "Wi-Fi password is required")
+    if "fastMs" in patch:
+        nxt["fastMs"] = patch["fastMs"]
+    if not CONFIG_RANGES["fastMinMs"] <= nxt["fastMs"] <= CONFIG_RANGES["fastMaxMs"]:
+        return bad(422, "Fast poll period must be 0.5-60 s")
+    if "slowMs" in patch:
+        nxt["slowMs"] = patch["slowMs"]
+    if not CONFIG_RANGES["slowMinMs"] <= nxt["slowMs"] <= CONFIG_RANGES["slowMaxMs"]:
+        return bad(422, "Slow poll period must be 1-1440 min")
+    CONFIG.clear()
+    CONFIG.update(nxt)
+    return 200, config_json()
 
 
 def solar_watts(ts: float, peak: float = 1850.0) -> float:
@@ -196,7 +275,8 @@ def main():
     now_ts = int(now_dt.timestamp())
     state, points = scenario_state(args.scenario, now_ts)
     state_json = json.dumps(state).encode()
-    page = load_page()
+    page = load_page(WEB_PAGE_H, PAGE_OPEN, PAGE_CLOSE)
+    settings_page = load_page(WEB_SETTINGS_H, SET_OPEN, SET_CLOSE)
     history_json = json.dumps({"interval": 60, "points": points}).encode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -215,14 +295,31 @@ def main():
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
                 self._send(200, "text/html; charset=utf-8", page)
+            elif path == "/settings":
+                self._send(200, "text/html; charset=utf-8", settings_page)
             elif path in ("/api/state", "/status"):
                 self._send(200, "application/json", state_json)
             elif path == "/api/history":
                 self._send(200, "application/json", history_json)
+            elif path == "/api/config":
+                self._send(200, "application/json", config_json())
             elif path == "/favicon.ico":
                 self._send(204, "text/plain", b"")
             else:
                 self._send(404, "text/plain", b"Not found")
+
+        def do_POST(self):
+            path = self.path.split("?", 1)[0]
+            if path != "/api/config":
+                self._send(404, "text/plain", b"Not found")
+                return
+            media = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if media != "application/json":
+                self._send(415, "application/json", json.dumps({"error": "Content-Type must be application/json"}).encode())
+                return
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            code, payload = config_save(body)
+            self._send(code, "application/json", payload)
 
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"mock {args.scenario} @ {args.time} -> http://{args.host}:{args.port}/")

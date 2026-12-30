@@ -82,6 +82,9 @@ body {
 h1 { font-size: 20px; font-weight: 650; letter-spacing: -.01em; margin: 0; line-height: 1.2; }
 .sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; min-height: 19px; }
 .pill { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 12.5px; color: var(--muted); white-space: nowrap; box-shadow: var(--shadow); }
+.topright { display: flex; align-items: center; gap: 8px; }
+a.pill { text-decoration: none; }
+a.pill:hover { color: var(--accent); border-color: var(--accent); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
 .pill[data-tone="ok"] .dot { background: var(--ok); }
 .pill[data-tone="warn"] { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn); }
@@ -212,7 +215,10 @@ body.stale #chart { opacity: .72; }
       <h1 id="site">Aurora Power One</h1>
       <p class="sub" id="sub">Read-only inverter monitor</p>
     </div>
-    <span class="pill" id="pill" data-tone="none"><i class="dot"></i><span id="pillText">Connecting…</span></span>
+    <div class="topright">
+      <a class="pill" href="/settings">Settings</a>
+      <span class="pill" id="pill" data-tone="none"><i class="dot"></i><span id="pillText">Connecting…</span></span>
+    </div>
   </header>
 
   <section class="problems" id="problems" hidden aria-live="polite"></section>

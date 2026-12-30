@@ -2,7 +2,7 @@
 
 // Copy to powerone/config.h and edit. config.h is gitignored.
 
-// --- Wi-Fi ---
+// --- Wi-Fi (defaults; the /settings page can change them at runtime) ---
 #define WIFI_SSID "your-ssid"
 #define WIFI_PASS "your-password"
 #define HOSTNAME "powerone"          // mDNS name: http://powerone.local
@@ -13,7 +13,7 @@
 #define RS485_DE_PIN 21
 #define INVERTER_ADDRESS 2           // Aurora default; range 2..63
 #define INVERTER_BAUD 19200
-#define POLL_INTERVAL_MS 2000
+#define POLL_INTERVAL_MS 2000        // default fast poll; /settings page can change it
 
 // --- Dashboard ---
 #define SITE_NAME "Aurora Power One"

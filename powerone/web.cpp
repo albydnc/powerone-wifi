@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <WebServer.h>
+#include <WiFi.h>
 #include <math.h>
 #include <new>
 #include <stdio.h>
@@ -9,7 +10,9 @@
 #include "config.h"
 #include "inverter.h"
 #include "names.h"
+#include "settings.h"
 #include "web_page.h"
+#include "web_settings.h"
 
 namespace {
 
@@ -229,16 +232,94 @@ void handleHistory() {
   server.send(200, "application/json", json);
 }
 
+void sendConfigJson() {
+  String json;
+  json.reserve(320);
+  Out o(json);
+  o.beginObj();
+  o.str("ssid", gSettings.ssid);
+  o.boolean("hasPass", gSettings.pass[0] != 0);
+  o.uinteger("fastMs", gSettings.pollFastMs);
+  o.uinteger("slowMs", gSettings.pollSlowMs);
+  o.beginObj("defaults");
+  o.uinteger("fastMs", POLL_INTERVAL_MS);
+  o.uinteger("slowMs", SLOW_INTERVAL_DEFAULT_MS);
+  o.endObj();
+  o.beginObj("ranges");
+  o.uinteger("fastMinMs", POLL_FAST_MIN_MS);
+  o.uinteger("fastMaxMs", POLL_FAST_MAX_MS);
+  o.uinteger("slowMinMs", POLL_SLOW_MIN_MS);
+  o.uinteger("slowMaxMs", POLL_SLOW_MAX_MS);
+  o.endObj();
+  o.boolean("ap", WiFi.getMode() == WIFI_AP || WiFi.getMode() == WIFI_AP_STA);
+  o.endObj();
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", json);
+}
+
+void sendConfigError(int code, const char* what) {
+  String json;
+  json.reserve(96);
+  Out o(json);
+  o.beginObj();
+  o.str("error", what);
+  o.endObj();
+  server.send(code, "application/json", json);
+}
+
+// Content-Type must be application/json: a cross-origin HTML form POST cannot set
+// it, so browsers block that side of CSRF while plain tools still work.
+void handleConfigSave() {
+  String ct = server.header("Content-Type");
+  int semi = ct.indexOf(';');
+  if (semi >= 0) ct = ct.substring(0, semi);
+  ct.trim();
+  ct.toLowerCase();
+  if (ct != "application/json") {
+    sendConfigError(415, "Content-Type must be application/json");
+    return;
+  }
+  SettingsPatch patch;
+  if (!parseSettingsJson(server.arg("plain").c_str(), patch)) {
+    sendConfigError(400, "malformed JSON body");
+    return;
+  }
+  const char* err = "";
+  RuntimeSettings cur = gSettings;
+  RuntimeSettings next;
+  if (!applySettingsPatch(cur, patch, next, &err)) {
+    sendConfigError(422, err);
+    return;
+  }
+  bool credsChanged = strcmp(cur.ssid, next.ssid) != 0 || strcmp(cur.pass, next.pass) != 0;
+  gSettings = next;
+  if (!settingsSave()) {
+    gSettings = cur;  // settingsSave only publishes the atomics on success
+    sendConfigError(500, "flash write failed");
+    return;
+  }
+  if (credsChanged) gWifiDirty = true;
+  sendConfigJson();
+}
+
 }  // namespace
 
 void webBegin() {
+  const char* collect[] = {"Content-Type"};
+  server.collectHeaders(collect, 1);  // header() sees only what is registered here
   server.on("/", HTTP_GET, []() {
     server.sendHeader("Cache-Control", "no-cache");
     server.send_P(200, "text/html", WEB_PAGE);
   });
+  server.on("/settings", HTTP_GET, []() {
+    server.sendHeader("Cache-Control", "no-cache");
+    server.send_P(200, "text/html", WEB_SETTINGS_PAGE);
+  });
   server.on("/api/state", HTTP_GET, handleState);
   server.on("/status", HTTP_GET, handleState);  // same data, short URL for other clients
   server.on("/api/history", HTTP_GET, handleHistory);
+  server.on("/api/config", HTTP_GET, sendConfigJson);
+  server.on("/api/config", HTTP_POST, handleConfigSave);
   server.on("/favicon.ico", HTTP_GET, []() { server.send(204, "text/plain", ""); });
   server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
   server.begin();

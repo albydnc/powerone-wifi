@@ -9,10 +9,10 @@
 
 #include "aurora.h"
 #include "config.h"
+#include "settings.h"
 
 namespace {
 
-constexpr uint32_t SLOW_INTERVAL_MS = 300000;  // device info + long-period energy every 5 min
 constexpr uint32_t SLOW_RETRY_MS = 30000;      // sooner if a slow read got no valid reply
 constexpr uint32_t OFFLINE_RETRY_MS = 3000;
 constexpr uint32_t RX_TIMEOUT_MS = 300;
@@ -262,6 +262,7 @@ void readSlowCycle() {
 
 void pollTask(void*) {
   uint32_t slowDueMs = millis();
+  uint32_t appliedSlowMs = gPollSlowMs;
 
   for (;;) {
     uint32_t cycleStart = millis();
@@ -281,15 +282,23 @@ void pollTask(void*) {
       }
     }
 
+    // A period saved through /settings takes effect within a second: the slow
+    // schedule re-anchors on change, the fast sleep below runs in short chunks.
+    uint32_t slowMs = gPollSlowMs;
+    if (slowMs != appliedSlowMs) {
+      appliedSlowMs = slowMs;
+      slowDueMs = millis() + slowMs;
+    }
     if ((int32_t)(millis() - slowDueMs) >= 0) {
       uint32_t errBefore = gSnap.err;  // only this task writes err
       readSlowCycle();
-      slowDueMs = millis() + (gSnap.err == errBefore ? SLOW_INTERVAL_MS : SLOW_RETRY_MS);
+      slowDueMs = millis() + (gSnap.err == errBefore ? appliedSlowMs : SLOW_RETRY_MS);
     }
 
-    uint32_t spent = millis() - cycleStart;
-    if (spent < POLL_INTERVAL_MS) {
-      vTaskDelay(pdMS_TO_TICKS(POLL_INTERVAL_MS - spent));
+    for (;;) {
+      uint32_t remain = gPollFastMs - (millis() - cycleStart);  // wraps when elapsed
+      if ((int32_t)remain <= 0) break;
+      vTaskDelay(pdMS_TO_TICKS(remain < 250 ? remain : 250));
     }
   }
 }
