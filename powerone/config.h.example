@@ -1,0 +1,26 @@
+#pragma once
+
+// Copy to powerone/config.h and edit. config.h is gitignored.
+
+// --- Wi-Fi ---
+#define WIFI_SSID "your-ssid"
+#define WIFI_PASS "your-password"
+#define HOSTNAME "powerone"          // mDNS name: http://powerone.local
+
+// --- RS485 / Aurora (Waveshare ESP32-S3-RS485-CAN) ---
+#define RS485_TX_PIN 17
+#define RS485_RX_PIN 18
+#define RS485_DE_PIN 21
+#define INVERTER_ADDRESS 2           // Aurora default; range 2..63
+#define INVERTER_BAUD 19200
+#define POLL_INTERVAL_MS 2000
+
+// --- Dashboard ---
+#define SITE_NAME "Aurora Power One"
+#define ENERGY_GOAL_WH 12000         // today's goal in Wh; 0 hides the goal bar
+#define GRID_V_MIN 207.0f
+#define GRID_V_MAX 253.0f
+#define GRID_F_MIN 49.5f
+#define GRID_F_MAX 50.5f
+#define TEMP_MAX_C 65.0f
+#define STALE_AFTER_S 30             // no inverter reply for this long = offline
